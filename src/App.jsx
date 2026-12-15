@@ -41,7 +41,6 @@ const CATEGORY_OPTIONS = [
 ];
 
 export default function App() {
-  // Detect Magic Link synchronously on first render so Bookkeeper UI never flashes or leaks
   const [isClientPortal] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return Boolean(params.get('token'));
@@ -51,6 +50,8 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('token') ? 'client' : 'dashboard';
   });
+
+  const [hasSubmittedFinalBatch, setHasSubmittedFinalBatch] = useState(false);
 
   const [clientName, setClientName] = useState('');
   const [activeBatchToken, setActiveBatchToken] = useState(null);
@@ -77,14 +78,12 @@ export default function App() {
     const urlToken = params.get('token');
 
     if (urlToken) {
-      // Client Magic Link Mode: ONLY fetch this client's batch, never fetch all batches
       setActiveBatchToken(urlToken);
       setView('client');
       fetchBatchFromApi(urlToken);
       return;
     }
 
-    // Bookkeeper Mode: Restore last active batch and load Client Accounts drawer
     const savedToken = localStorage.getItem('catnudge_last_token');
     if (savedToken) {
       setActiveBatchToken(savedToken);
@@ -106,7 +105,7 @@ export default function App() {
   }, [isClientPortal, view, activeBatchToken]);
 
   const fetchClientBatches = async () => {
-    if (isClientPortal) return; // Hard guard against client-side account enumeration
+    if (isClientPortal) return;
     try {
       const res = await fetch(`/api/batches?_t=${Date.now()}`, { cache: 'no-store' });
       const data = await res.json();
@@ -155,6 +154,7 @@ export default function App() {
   };
 
   const handleSelectBatch = (token) => {
+    setHasSubmittedFinalBatch(false);
     setPreviewBlobUrl(null);
     setActiveBatchToken(token);
     localStorage.setItem('catnudge_last_token', token);
@@ -190,6 +190,7 @@ export default function App() {
 
     const finalClientName = inputName.trim() || defaultName || 'New Client';
     setClientName(finalClientName);
+    setHasSubmittedFinalBatch(false);
     setPreviewBlobUrl(null);
 
     setIsParsing(true);
@@ -366,6 +367,7 @@ export default function App() {
 
   const handleNewBatch = () => {
     localStorage.removeItem('catnudge_last_token');
+    setHasSubmittedFinalBatch(false);
     setActiveBatchToken(null);
     setTransactions([]);
     setActiveClientTxnId(null);
@@ -390,7 +392,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 bg-emerald-500 text-slate-950 font-black flex items-center justify-center rounded-xl text-lg shadow-inner">
-              🐾
+              🐱
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -785,7 +787,7 @@ export default function App() {
           <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-xl space-y-2">
             <div className="flex items-center justify-between">
               <span className="bg-emerald-500/20 text-emerald-400 text-xs font-bold px-2.5 py-1 rounded-lg border border-emerald-500/30">
-                {pendingCount === 0 && transactions.length > 0 ? 'All Completed 🎉' : 'Action Required'}
+                {pendingCount === 0 && transactions.length > 0 && hasSubmittedFinalBatch ? 'All Completed 🎉' : 'Action Required'}
               </span>
               <span className="text-xs font-mono text-slate-400">
                 {pendingCount} remaining
@@ -793,14 +795,14 @@ export default function App() {
             </div>
             <h2 className="text-xl font-black">{clientName || 'Client Batch'}</h2>
             <p className="text-xs text-slate-300">
-              {pendingCount === 0 && transactions.length > 0
+              {pendingCount === 0 && transactions.length > 0 && hasSubmittedFinalBatch
                 ? "You've categorized all items for your bookkeeper. Thank you!" 
                 : "Select a category and snap a receipt photo for each item below."
               }
             </p>
           </div>
 
-          {transactions.length > 0 && pendingCount === 0 ? (
+          {transactions.length > 0 && pendingCount === 0 && hasSubmittedFinalBatch ? (
             <div className="bg-emerald-50 border-2 border-emerald-500/30 rounded-2xl p-8 text-center space-y-3 shadow-lg">
               <div className="w-14 h-14 bg-emerald-500 text-slate-950 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
                 <PartyPopper className="w-7 h-7" />
@@ -938,8 +940,8 @@ export default function App() {
                     )}
                   </div>
 
-                  {pendingCount > 0 && (
-                    <div className="pt-2">
+                  <div className="pt-2">
+                    {pendingCount > 0 ? (
                       <button
                         type="button"
                         onClick={handleNextTransaction}
@@ -948,8 +950,20 @@ export default function App() {
                         <span>Next Transaction</span>
                         <ArrowRight className="w-4 h-4 text-emerald-400" />
                       </button>
-                    </div>
-                  )}
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await handleNoteBlur();
+                          setHasSubmittedFinalBatch(true);
+                        }}
+                        className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs py-3.5 px-4 rounded-xl shadow-md transition flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Complete & Submit</span>
+                      </button>
+                    )}
+                  </div>
 
                 </div>
               )}

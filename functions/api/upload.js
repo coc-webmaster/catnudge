@@ -1,5 +1,6 @@
 function findR2Bucket(env) {
   if (!env) return null;
+  if (env.RECEIPTS_BUCKET && typeof env.RECEIPTS_BUCKET.put === 'function') return env.RECEIPTS_BUCKET;
   if (env.RECEIPTS && typeof env.RECEIPTS.put === 'function') return env.RECEIPTS;
   if (env.R2 && typeof env.R2.put === 'function') return env.R2;
   if (env.BUCKET && typeof env.BUCKET.put === 'function') return env.BUCKET;
