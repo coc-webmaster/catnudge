@@ -240,7 +240,7 @@ export default function App() {
             localStorage.setItem('catnudge_last_token', data.magicToken);
             await fetchClientBatches();
           } else {
-            alert("Error persisting batch to D1: " + (data.error || "Unknown server error"));
+            alert("Unable to save batch: " + (data.error || "Unknown server error"));
           }
         } catch (err) {
           alert("Network error saving batch: " + err.message);
@@ -320,7 +320,7 @@ export default function App() {
         fetchClientBatches();
       }
     } catch (err) {
-      console.warn("Failed to save category to D1:", err.message);
+      console.warn("Unable to save category:", err.message);
     }
   };
 
@@ -348,7 +348,7 @@ export default function App() {
         })
       });
     } catch (err) {
-      console.warn("Failed to save note to D1:", err.message);
+      console.warn("Unable to save note:", err.message);
     }
   };
 
@@ -552,7 +552,7 @@ export default function App() {
 
                 {clientBatches.length === 0 && (
                   <div className="col-span-full py-6 text-center text-slate-500 text-xs">
-                    No active client batches found in Cloudflare D1. Upload a CSV to create your first client batch.
+                    No client batches yet. Upload a CSV to get started.
                   </div>
                 )}
               </div>
@@ -703,7 +703,7 @@ export default function App() {
               </div>
               <h3 className="font-bold text-slate-900 text-base">No active CSV batch loaded</h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Upload a bank CSV statement above to persist a new batch to Cloudflare D1 and generate a shareable magic link.
+                Upload a bank statement, CSV, above to create a new client batch and generate a shareable magic link.
               </p>
             </div>
           ) : (
