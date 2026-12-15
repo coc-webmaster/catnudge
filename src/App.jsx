@@ -20,7 +20,8 @@ import {
   ArrowRight,
   Users,
   Building,
-  Trash2
+  Trash2,
+  Lock
 } from 'lucide-react';
 
 import ExportModal from './components/ExportModal';
@@ -40,7 +41,17 @@ const CATEGORY_OPTIONS = [
 ];
 
 export default function App() {
-  const [view, setView] = useState('dashboard');
+  // Detect Magic Link synchronously on first render so Bookkeeper UI never flashes or leaks
+  const [isClientPortal] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get('token'));
+  });
+
+  const [view, setView] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('token') ? 'client' : 'dashboard';
+  });
+
   const [clientName, setClientName] = useState('');
   const [activeBatchToken, setActiveBatchToken] = useState(null);
 
@@ -64,22 +75,26 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlToken = params.get('token');
-    const savedToken = localStorage.getItem('catnudge_last_token');
 
     if (urlToken) {
+      // Client Magic Link Mode: ONLY fetch this client's batch, never fetch all batches
       setActiveBatchToken(urlToken);
       setView('client');
       fetchBatchFromApi(urlToken);
-    } else if (savedToken) {
+      return;
+    }
+
+    // Bookkeeper Mode: Restore last active batch and load Client Accounts drawer
+    const savedToken = localStorage.getItem('catnudge_last_token');
+    if (savedToken) {
       setActiveBatchToken(savedToken);
       fetchBatchFromApi(savedToken);
     }
-
     fetchClientBatches();
   }, []);
 
   useEffect(() => {
-    if (view === 'dashboard') {
+    if (!isClientPortal && view === 'dashboard') {
       const interval = setInterval(() => {
         fetchClientBatches();
         if (activeBatchToken) {
@@ -88,9 +103,10 @@ export default function App() {
       }, 10000);
       return () => clearInterval(interval);
     }
-  }, [view, activeBatchToken]);
+  }, [isClientPortal, view, activeBatchToken]);
 
   const fetchClientBatches = async () => {
+    if (isClientPortal) return; // Hard guard against client-side account enumeration
     try {
       const res = await fetch(`/api/batches?_t=${Date.now()}`, { cache: 'no-store' });
       const data = await res.json();
@@ -165,13 +181,11 @@ export default function App() {
 
   const handleFileUpload = (e) => {
     const file = e.target.files[0];
-    // Reset input value immediately so re-uploading the same CSV triggers onChange
     e.target.value = '';
     if (!file) return;
 
     const defaultName = file.name.replace(/\.csv$/i, '').replace(/[^a-zA-Z0-9 ]/g, ' ').trim();
     const inputName = prompt("Enter Client / Company Name for this batch:", defaultName || clientName);
-    // If bookkeeper clicked Cancel on prompt, abort upload cleanly
     if (inputName === null) return;
 
     const finalClientName = inputName.trim() || defaultName || 'New Client';
@@ -301,7 +315,9 @@ export default function App() {
           client_note: currentNote
         })
       });
-      fetchClientBatches();
+      if (!isClientPortal) {
+        fetchClientBatches();
+      }
     } catch (err) {
       console.warn("Failed to save category to D1:", err.message);
     }
@@ -336,7 +352,6 @@ export default function App() {
   };
 
   const handleNextTransaction = async () => {
-    // Save any in-progress note before advancing
     await handleNoteBlur();
 
     const currentIndex = transactions.findIndex(t => t.id === activeClientTxnId);
@@ -380,74 +395,85 @@ export default function App() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-black tracking-tight text-lg leading-none">CatNudge</span>
-                <span className="bg-emerald-500/20 text-emerald-400 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
-                  v1.0 Edge
-                </span>
+                {!isClientPortal && (
+                  <span className="bg-emerald-500/20 text-emerald-400 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
+                    v1.0 Edge
+                  </span>
+                )}
               </div>
-              <span className="text-[11px] text-slate-400 block font-medium">Smart Client Categorization</span>
+              <span className="text-[11px] text-slate-400 block font-medium">
+                {isClientPortal ? 'Client Expense Review' : 'Smart Client Categorization'}
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="bg-slate-800 p-1 rounded-xl flex items-center border border-slate-700/80">
-              <button
-                onClick={() => setView('dashboard')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                  view === 'dashboard'
-                    ? 'bg-emerald-500 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Bookkeeper</span>
-              </button>
-              <button
-                onClick={() => setView('client')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                  view === 'client'
-                    ? 'bg-emerald-500 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Client View</span>
-              </button>
+          {isClientPortal ? (
+            <div className="flex items-center gap-1.5 bg-slate-800 text-emerald-400 text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700/80">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Secure Portal</span>
             </div>
-
-            {view === 'dashboard' && (
-              <>
+          ) : (
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="bg-slate-800 p-1 rounded-xl flex items-center border border-slate-700/80">
                 <button
-                  onClick={() => setShowBatchDrawer(!showBatchDrawer)}
-                  className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold text-xs px-3.5 py-2 rounded-xl border border-slate-700 transition shadow-sm"
+                  onClick={() => setView('dashboard')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                    view === 'dashboard'
+                      ? 'bg-emerald-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
                 >
-                  <Users className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Client Accounts ({clientBatches.length})</span>
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Bookkeeper</span>
                 </button>
-
                 <button
-                  onClick={() => setIsShareOpen(true)}
-                  disabled={!activeBatchToken}
-                  className="flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-3.5 py-2 rounded-xl transition shadow-sm disabled:opacity-50"
+                  onClick={() => setView('client')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                    view === 'client'
+                      ? 'bg-emerald-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
                 >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Share Link</span>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Preview Portal</span>
                 </button>
+              </div>
 
-                <button
-                  onClick={() => setIsExportOpen(true)}
-                  disabled={transactions.length === 0}
-                  className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl border border-slate-700 transition shadow-sm disabled:opacity-50"
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="hidden md:inline">Export CSV</span>
-                </button>
-              </>
-            )}
-          </div>
+              {view === 'dashboard' && (
+                <>
+                  <button
+                    onClick={() => setShowBatchDrawer(!showBatchDrawer)}
+                    className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold text-xs px-3.5 py-2 rounded-xl border border-slate-700 transition shadow-sm"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Client Accounts ({clientBatches.length})</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsShareOpen(true)}
+                    disabled={!activeBatchToken}
+                    className="flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-3.5 py-2 rounded-xl transition shadow-sm disabled:opacity-50"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Share Link</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsExportOpen(true)}
+                    disabled={transactions.length === 0}
+                    className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl border border-slate-700 transition shadow-sm disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden md:inline">Export CSV</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
-      {view === 'dashboard' && (
+      {!isClientPortal && view === 'dashboard' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
           {showBatchDrawer && (
             <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-2xl border border-slate-800 space-y-4">
@@ -754,12 +780,12 @@ export default function App() {
         </main>
       )}
 
-      {view === 'client' && (
+      {(isClientPortal || view === 'client') && (
         <main className="max-w-md mx-auto px-4 py-6 space-y-5">
           <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-xl space-y-2">
             <div className="flex items-center justify-between">
               <span className="bg-emerald-500/20 text-emerald-400 text-xs font-bold px-2.5 py-1 rounded-lg border border-emerald-500/30">
-                {pendingCount === 0 ? 'All Completed 🎉' : 'Action Required'}
+                {pendingCount === 0 && transactions.length > 0 ? 'All Completed 🎉' : 'Action Required'}
               </span>
               <span className="text-xs font-mono text-slate-400">
                 {pendingCount} remaining
@@ -767,7 +793,7 @@ export default function App() {
             </div>
             <h2 className="text-xl font-black">{clientName || 'Client Batch'}</h2>
             <p className="text-xs text-slate-300">
-              {pendingCount === 0 
+              {pendingCount === 0 && transactions.length > 0
                 ? "You've categorized all items for your bookkeeper. Thank you!" 
                 : "Select a category and snap a receipt photo for each item below."
               }
@@ -930,6 +956,9 @@ export default function App() {
             </>
           )}
 
+          <footer className="pt-4 text-center text-[11px] text-slate-400 font-medium">
+            🔒 Securely powered by <span className="font-bold text-slate-500">CatNudge</span>
+          </footer>
         </main>
       )}
 
@@ -956,20 +985,24 @@ export default function App() {
         </div>
       )}
 
-      <ExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        transactions={transactions}
-        clientName={clientName}
-      />
+      {!isClientPortal && (
+        <>
+          <ExportModal
+            isOpen={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+            transactions={transactions}
+            clientName={clientName}
+          />
 
-      <ShareModal
-        isOpen={isShareOpen}
-        onClose={() => setIsShareOpen(false)}
-        magicToken={activeBatchToken}
-        clientName={clientName}
-        pendingCount={pendingCount}
-      />
+          <ShareModal
+            isOpen={isShareOpen}
+            onClose={() => setIsShareOpen(false)}
+            magicToken={activeBatchToken}
+            clientName={clientName}
+            pendingCount={pendingCount}
+          />
+        </>
+      )}
     </div>
   );
 }
