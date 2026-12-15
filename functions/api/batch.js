@@ -1,4 +1,3 @@
-// functions/api/batch.js
 export async function onRequest(context) {
   const { request, env } = context;
 
@@ -6,7 +5,12 @@ export async function onRequest(context) {
   if (request.method === 'GET') {
     const url = new URL(request.url);
     const token = url.searchParams.get('token');
-    if (!token) return new Response(JSON.stringify({ error: 'Missing token' }), { status: 400 });
+    if (!token) {
+      return new Response(JSON.stringify({ error: 'Missing token' }), { 
+        status: 400, 
+        headers: { 'Content-Type': 'application/json' } 
+      });
+    }
 
     try {
       const info = await env.DB.prepare("PRAGMA table_info(transactions)").all();
@@ -18,11 +22,22 @@ export async function onRequest(context) {
       else if (columns.includes('batch_id')) tokenCol = 'batch_id';
       else if (columns.includes('magic_token')) tokenCol = 'magic_token';
 
-      const hasClientName = columns.includes('client_name');
-      const clientSelect = hasClientName ? 'client_name,' : '';
+      const selectCols = [
+        'id',
+        'date',
+        'vendor',
+        'amount',
+        columns.includes('suggested_category') ? 'suggested_category' : "'Uncategorized' as suggested_category",
+        columns.includes('selected_category') ? 'selected_category' : (columns.includes('category') ? 'category as selected_category' : 'NULL as selected_category'),
+        columns.includes('client_note') ? 'client_note' : (columns.includes('note') ? 'note as client_note' : "'' as client_note"),
+        columns.includes('receipt_url') ? 'receipt_url' : 'NULL as receipt_url',
+        columns.includes('status') ? 'status' : "'pending' as status",
+        columns.includes('client_name') ? 'client_name' : "'Client Batch' as client_name",
+        `${tokenCol} as batch_token`
+      ];
 
       const { results } = await env.DB.prepare(`
-        SELECT id, date, vendor, amount, suggested_category, selected_category, client_note, receipt_url, status, ${clientSelect} ${tokenCol} as batch_token
+        SELECT ${selectCols.join(', ')}
         FROM transactions
         WHERE ${tokenCol} = ?
       `).bind(token).all();
@@ -30,19 +45,28 @@ export async function onRequest(context) {
       const clientName = (results && results[0] && results[0].client_name) ? results[0].client_name : 'Client Batch';
 
       return new Response(JSON.stringify({ transactions: results || [], client_name: clientName }), {
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+        headers: { 
+          'Content-Type': 'application/json', 
+          'Cache-Control': 'no-store, no-cache, must-revalidate' 
+        }
       });
     } catch (err) {
-      return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+      return new Response(JSON.stringify({ error: err.message }), { 
+        status: 500, 
+        headers: { 'Content-Type': 'application/json' } 
+      });
     }
   }
 
-  // POST /api/batch (Create new batch from CSV with dynamic schema matching)
+  // POST /api/batch (Schema-resilient batch insert)
   if (request.method === 'POST') {
     try {
       const { client_name, transactions } = await request.json();
-      const magicToken = 'm_' + Math.random().toString(36).substring(2, 10);
+      if (!transactions || !Array.isArray(transactions) || transactions.length === 0) {
+        return new Response(JSON.stringify({ error: 'No transactions provided' }), { status: 400 });
+      }
 
+      const magicToken = 'm_' + Math.random().toString(36).substring(2, 10);
       const info = await env.DB.prepare("PRAGMA table_info(transactions)").all();
       const columns = (info.results || []).map(c => c.name);
 
@@ -60,7 +84,6 @@ export async function onRequest(context) {
         if (columns.includes('date')) rowData.date = t.date;
         if (columns.includes('vendor')) rowData.vendor = t.vendor;
         if (columns.includes('amount')) rowData.amount = t.amount;
-
         if (columns.includes('suggested_category')) rowData.suggested_category = t.suggested_category || 'Uncategorized';
 
         if (columns.includes('selected_category')) rowData.selected_category = t.selected_category || null;
@@ -83,7 +106,12 @@ export async function onRequest(context) {
         headers: { 'Content-Type': 'application/json' }
       });
     } catch (err) {
-      return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+      return new Response(JSON.stringify({ error: err.message }), { 
+        status: 500, 
+        headers: { 'Content-Type': 'application/json' } 
+      });
     }
   }
+
+  return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405 });
 }

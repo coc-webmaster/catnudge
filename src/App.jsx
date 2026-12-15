@@ -20,7 +20,6 @@ import {
   ArrowRight,
   Users,
   Building,
-  Plus,
   Trash2
 } from 'lucide-react';
 
@@ -42,7 +41,6 @@ const CATEGORY_OPTIONS = [
 
 export default function App() {
   const [view, setView] = useState('dashboard');
-  // Dynamic default state instead of hardcoded 'Apex Construction LLC'
   const [clientName, setClientName] = useState('');
   const [activeBatchToken, setActiveBatchToken] = useState(null);
 
@@ -117,6 +115,7 @@ export default function App() {
         if (data.transactions) {
           const cleanedTxns = data.transactions.map(t => ({
             ...t,
+            amount: Number(t.amount) || 0,
             client_note: t.client_note || '',
             selected_category: t.selected_category || null,
             receipt_url: t.receipt_url || null
@@ -127,7 +126,10 @@ export default function App() {
 
           if (!isBackground) {
             const firstPending = cleanedTxns.find(t => t.status === 'pending') || cleanedTxns[0];
-            if (firstPending) setActiveClientTxnId(firstPending.id);
+            if (firstPending) {
+              setActiveClientTxnId(firstPending.id);
+              setPreviewBlobUrl(firstPending.receipt_url || null);
+            }
           }
         }
       }
@@ -137,6 +139,7 @@ export default function App() {
   };
 
   const handleSelectBatch = (token) => {
+    setPreviewBlobUrl(null);
     setActiveBatchToken(token);
     localStorage.setItem('catnudge_last_token', token);
     fetchBatchFromApi(token);
@@ -153,7 +156,7 @@ export default function App() {
         if (activeBatchToken === token) {
           handleNewBatch();
         }
-        fetchClientBatches();
+        await fetchClientBatches();
       }
     } catch (err) {
       console.warn("Failed to delete batch:", err.message);
@@ -162,12 +165,18 @@ export default function App() {
 
   const handleFileUpload = (e) => {
     const file = e.target.files[0];
+    // Reset input value immediately so re-uploading the same CSV triggers onChange
+    e.target.value = '';
     if (!file) return;
 
-    const defaultName = file.name.replace('.csv', '').replace(/[^a-zA-Z0-9 ]/g, ' ');
-    const inputName = prompt("Enter Client / Company Name for this batch:", clientName || defaultName);
-    const finalClientName = inputName?.trim() || clientName || 'New Client';
+    const defaultName = file.name.replace(/\.csv$/i, '').replace(/[^a-zA-Z0-9 ]/g, ' ').trim();
+    const inputName = prompt("Enter Client / Company Name for this batch:", defaultName || clientName);
+    // If bookkeeper clicked Cancel on prompt, abort upload cleanly
+    if (inputName === null) return;
+
+    const finalClientName = inputName.trim() || defaultName || 'New Client';
     setClientName(finalClientName);
+    setPreviewBlobUrl(null);
 
     setIsParsing(true);
     Papa.parse(file, {
@@ -181,7 +190,7 @@ export default function App() {
           return {
             id: `txn_${Date.now()}_${index}`,
             date: row.Date || row.date || new Date().toISOString().split('T')[0],
-            vendor: row.Description || row.vendor || row.Payee || 'Unknown Vendor',
+            vendor: row.Description || row.vendor || row.Vendor || row.Payee || 'Unknown Vendor',
             amount: Math.abs(cleanAmount),
             suggested_category: 'Uncategorized',
             selected_category: null,
@@ -234,23 +243,22 @@ export default function App() {
 
   const handleImageCapture = async (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file || !activeClientTxnId) return;
 
+    const targetTxnId = activeClientTxnId;
     const localBlob = URL.createObjectURL(file);
     setPreviewBlobUrl(localBlob);
     setIsUploadingImage(true);
 
-    setTransactions(prev => prev.map(t => {
-      if (t.id === activeClientTxnId) {
-        return { ...t, receipt_url: localBlob };
-      }
-      return t;
-    }));
+    setTransactions(prev => prev.map(t => 
+      t.id === targetTxnId ? { ...t, receipt_url: localBlob } : t
+    ));
 
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('transaction_id', activeClientTxnId);
+      formData.append('transaction_id', targetTxnId);
 
       const res = await fetch('/api/upload', {
         method: 'POST',
@@ -259,13 +267,10 @@ export default function App() {
 
       const data = await res.json();
       if (res.ok && data.receiptUrl) {
-        setPreviewBlobUrl(data.receiptUrl);
-        setTransactions(prev => prev.map(t => {
-          if (t.id === activeClientTxnId) {
-            return { ...t, receipt_url: data.receiptUrl };
-          }
-          return t;
-        }));
+        setPreviewBlobUrl(prev => (activeClientTxnId === targetTxnId ? data.receiptUrl : prev));
+        setTransactions(prev => prev.map(t => 
+          t.id === targetTxnId ? { ...t, receipt_url: data.receiptUrl } : t
+        ));
       }
     } catch (err) {
       console.warn("R2 upload fallback (using local preview):", err.message);
@@ -277,18 +282,14 @@ export default function App() {
   const handleSelectCategory = async (category) => {
     if (!activeClientTxnId) return;
 
-    let currentNote = '';
-    setTransactions(prev => prev.map(t => {
-      if (t.id === activeClientTxnId) {
-        currentNote = t.client_note || '';
-        return {
-          ...t,
-          selected_category: category,
-          status: 'completed'
-        };
-      }
-      return t;
-    }));
+    const targetTxn = transactions.find(t => t.id === activeClientTxnId);
+    const currentNote = targetTxn?.client_note || '';
+
+    setTransactions(prev => prev.map(t => 
+      t.id === activeClientTxnId 
+        ? { ...t, selected_category: category, status: 'completed' } 
+        : t
+    ));
 
     try {
       await fetch('/api/save', {
@@ -306,26 +307,27 @@ export default function App() {
     }
   };
 
-  const handleNoteChange = async (noteText) => {
+  const handleNoteChange = (noteText) => {
     if (!activeClientTxnId) return;
 
-    let currentCategory = '';
-    setTransactions(prev => prev.map(t => {
-      if (t.id === activeClientTxnId) {
-        currentCategory = t.selected_category || '';
-        return { ...t, client_note: noteText };
-      }
-      return t;
-    }));
+    setTransactions(prev => prev.map(t => 
+      t.id === activeClientTxnId ? { ...t, client_note: noteText } : t
+    ));
+  };
+
+  const handleNoteBlur = async () => {
+    if (!activeClientTxnId) return;
+    const targetTxn = transactions.find(t => t.id === activeClientTxnId);
+    if (!targetTxn) return;
 
     try {
       await fetch('/api/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          transaction_id: activeClientTxnId,
-          selected_category: currentCategory,
-          client_note: noteText
+          transaction_id: targetTxn.id,
+          selected_category: targetTxn.selected_category || '',
+          client_note: targetTxn.client_note || ''
         })
       });
     } catch (err) {
@@ -333,14 +335,17 @@ export default function App() {
     }
   };
 
-  const handleNextTransaction = () => {
+  const handleNextTransaction = async () => {
+    // Save any in-progress note before advancing
+    await handleNoteBlur();
+
     const currentIndex = transactions.findIndex(t => t.id === activeClientTxnId);
     const nextPending = transactions.find((t, idx) => idx > currentIndex && t.status === 'pending')
                      || transactions.find(t => t.status === 'pending');
 
     if (nextPending) {
       setActiveClientTxnId(nextPending.id);
-      setPreviewBlobUrl(nextPending.receipt_url);
+      setPreviewBlobUrl(nextPending.receipt_url || null);
     }
   };
 
@@ -349,6 +354,7 @@ export default function App() {
     setActiveBatchToken(null);
     setTransactions([]);
     setActiveClientTxnId(null);
+    setPreviewBlobUrl(null);
     setClientName('');
   };
 
@@ -357,8 +363,8 @@ export default function App() {
   const activeTxn = transactions.find(t => t.id === activeClientTxnId) || transactions[0];
 
   const filteredTransactions = transactions.filter(t => {
-    const matchesSearch = t.vendor.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          t.date.includes(searchQuery);
+    const matchesSearch = (t.vendor || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (t.date || '').includes(searchQuery);
     const matchesStatus = statusFilter === 'all' ? true : t.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -475,12 +481,11 @@ export default function App() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1 min-w-0">
-                          {/* Clean dynamic fallback */}
                           <span className="font-black text-sm text-white block truncate">
                             {b.client_name || 'Unnamed Client'}
                           </span>
                           <span className="text-[10px] text-slate-500 block font-mono mt-0.5">
-                            ID: {b.batch_token.slice(0, 8)}
+                            ID: {(b.batch_token || '').slice(0, 8)}
                           </span>
                         </div>
 
@@ -596,7 +601,7 @@ export default function App() {
                   <span>{completedCount} of {transactions.length} Completed ({Math.round((completedCount / transactions.length) * 100)}%)</span>
                   <button
                     onClick={() => {
-                      fetchBatchFromApi(activeBatchToken);
+                      if (activeBatchToken) fetchBatchFromApi(activeBatchToken);
                       fetchClientBatches();
                     }}
                     className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold px-2.5 py-1 rounded-lg transition"
@@ -618,10 +623,11 @@ export default function App() {
             <div className="w-full md:w-auto flex items-center gap-2">
               <label className="flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl cursor-pointer transition shadow">
                 <Upload className="w-4 h-4 text-emerald-400" />
-                <span>Upload New Client Bank CSV</span>
+                <span>{isParsing ? 'Uploading Batch...' : 'Upload New Client Bank CSV'}</span>
                 <input
                   type="file"
                   accept=".csv"
+                  disabled={isParsing}
                   onChange={handleFileUpload}
                   className="hidden"
                 />
@@ -693,7 +699,7 @@ export default function App() {
                         <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">{txn.date}</td>
                         <td className="py-3 px-4 font-bold text-slate-900">{txn.vendor}</td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                          ${txn.amount.toFixed(2)}
+                          ${Number(txn.amount || 0).toFixed(2)}
                         </td>
                         <td className="py-3 px-4 text-slate-500">
                           <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-medium">
@@ -790,9 +796,10 @@ export default function App() {
                     return (
                       <button
                         key={txn.id}
-                        onClick={() => {
+                        onClick={async () => {
+                          await handleNoteBlur();
                           setActiveClientTxnId(txn.id);
-                          setPreviewBlobUrl(txn.receipt_url);
+                          setPreviewBlobUrl(txn.receipt_url || null);
                         }}
                         className={`shrink-0 px-3 py-2 rounded-xl border text-xs font-bold transition flex items-center gap-2 ${
                           isActive
@@ -821,7 +828,7 @@ export default function App() {
                       <h3 className="text-lg font-black text-slate-900">{activeTxn.vendor}</h3>
                     </div>
                     <div className="text-right">
-                      <span className="text-2xl font-black text-slate-900 font-mono">${activeTxn.amount.toFixed(2)}</span>
+                      <span className="text-2xl font-black text-slate-900 font-mono">${Number(activeTxn.amount || 0).toFixed(2)}</span>
                     </div>
                   </div>
 
@@ -861,6 +868,7 @@ export default function App() {
                       placeholder="e.g. Client lunch with John"
                       value={activeTxn.client_note || ''}
                       onChange={(e) => handleNoteChange(e.target.value)}
+                      onBlur={handleNoteBlur}
                       className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
                     />
                   </div>
@@ -879,7 +887,7 @@ export default function App() {
                         />
                         <label className="absolute bottom-2 right-2 bg-slate-900/80 hover:bg-slate-900 text-white p-2 rounded-lg text-xs font-bold cursor-pointer backdrop-blur transition flex items-center gap-1">
                           <Camera className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Retake</span>
+                          <span>{isUploadingImage ? 'Saving...' : 'Retake'}</span>
                           <input 
                             type="file" 
                             accept="image/*" 
@@ -892,7 +900,7 @@ export default function App() {
                     ) : (
                       <label className="flex items-center justify-center gap-2 border-2 border-dashed border-slate-200 hover:border-emerald-500 p-4 rounded-xl cursor-pointer transition text-slate-600 bg-slate-50 hover:bg-emerald-50/50">
                         <Camera className="w-4 h-4 text-emerald-600" />
-                        <span className="text-xs font-bold">Take Receipt Photo</span>
+                        <span className="text-xs font-bold">{isUploadingImage ? 'Uploading Photo...' : 'Take Receipt Photo'}</span>
                         <input 
                           type="file" 
                           accept="image/*" 

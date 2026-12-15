@@ -1,13 +1,11 @@
-// functions/api/save.js
 export async function onRequest(context) {
   const { request, env } = context;
 
-  // Handle CORS preflight
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
       },
     });
@@ -18,30 +16,33 @@ export async function onRequest(context) {
   }
 
   try {
-    const body = await request.json();
-    const { transaction_id, selected_category, client_note } = body;
-
+    const { transaction_id, selected_category, client_note } = await request.json();
     if (!transaction_id) {
       return new Response(JSON.stringify({ error: 'Missing transaction_id' }), { status: 400 });
     }
 
-    // Update D1 database record
+    const info = await env.DB.prepare("PRAGMA table_info(transactions)").all();
+    const columns = (info.results || []).map(c => c.name);
+
+    const catCol = columns.includes('selected_category') ? 'selected_category' : 'category';
+    const noteCol = columns.includes('client_note') ? 'client_note' : 'note';
+
+    // Replace the UPDATE block in functions/api/save.js with:
+    const newStatus = (selected_category && selected_category.trim() !== '') ? 'completed' : 'pending';
+
     await env.DB.prepare(`
       UPDATE transactions 
-      SET selected_category = ?, client_note = ?, status = 'completed' 
+      SET ${catCol} = ?, ${noteCol} = ?, status = ? 
       WHERE id = ?
-    `).bind(selected_category || null, client_note || '', transaction_id).run();
+    `).bind(selected_category || null, client_note || '', newStatus, transaction_id).run();
 
     return new Response(JSON.stringify({ success: true }), {
-      headers: { 
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
-      }
+      headers: { 'Content-Type': 'application/json' }
     });
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), { 
-      status: 500,
-      headers: { 'Content-Type': 'application/json' }
+      status: 500, 
+      headers: { 'Content-Type': 'application/json' } 
     });
   }
 }
