@@ -1,5 +1,16 @@
 import Papa from 'papaparse';
 
+function formatReceiptUrl(receiptUrl) {
+  if (!receiptUrl || receiptUrl.startsWith('blob:')) return '';
+  if (receiptUrl.startsWith('http://') || receiptUrl.startsWith('https://')) {
+    return receiptUrl;
+  }
+  if (receiptUrl.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}${receiptUrl}`;
+  }
+  return receiptUrl;
+}
+
 /**
  * Transforms transaction records into target accounting software CSV formats
  * and triggers a native browser download.
@@ -55,7 +66,7 @@ export function exportTransactionsCSV(transactions, options = {}) {
         "Final Category": t.selected_category || t.suggested_category || "Uncategorized",
         "AI Suggested Category": t.suggested_category,
         "Client Note": t.client_note || "",
-        "Receipt URL": t.receipt_url || "",
+        "Receipt URL": formatReceiptUrl(t.receipt_url),
         "Status": t.status
       }));
       break;
@@ -74,4 +85,5 @@ export function exportTransactionsCSV(transactions, options = {}) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

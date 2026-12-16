@@ -74,7 +74,7 @@ export default function ExportModal({ isOpen, onClose, transactions, clientName 
                     : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                Audit CSV
+                Full Export CSV
               </button>
             </div>
           </div>
