@@ -1,14 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- Rounded Emerald Background -->
-  <rect width="32" height="32" rx="8" fill="#10B981"/>
-  <!-- Cat Icon Path (Matching Lucide Cat style in dark slate) -->
-  <path d="M8 22V14L10.5 8.5L14 12H18L21.5 8.5L24 14V22C24 23.1046 23.1046 24 22 24H10C8.89543 24 8 23.1046 8 22Z" fill="#0F172A"/>
-  <!-- Inner Ear Detail -->
-  <path d="M11 11L12.5 13H10.5L11 11Z" fill="#10B981"/>
-  <path d="M21 11L21.5 13H19.5L21 11Z" fill="#10B981"/>
-  <!-- Cat Eyes -->
-  <circle cx="12.5" cy="16.5" r="1.2" fill="#FFFFFF"/>
-  <circle cx="19.5" cy="16.5" r="1.2" fill="#FFFFFF"/>
-  <!-- Cat Nose/Mouth -->
-  <path d="M15 19L16 20.2L17 19" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#0f172a" />
+  <path d="M16 28L12 12l15 8a24 24 0 0 1 10 0l15-8-4 16a20 20 0 0 1 2 9c0 11-9 19-20 19S12 48 12 37c0-3 .7-6.2 4-9z" fill="#10b981" />
+  <circle cx="24" cy="35" r="3.5" fill="#0f172a" />
+  <circle cx="40" cy="35" r="3.5" fill="#0f172a" />
+  <polygon points="32,39 28.5,43 35.5,43" fill="#0f172a" />
 </svg>

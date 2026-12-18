@@ -21,7 +21,8 @@ import {
   Users,
   Building,
   Trash2,
-  Lock
+  Lock,
+  LogOut
 } from 'lucide-react';
 
 import ExportModal from './components/ExportModal';
@@ -52,6 +53,21 @@ export default function App() {
   });
 
   const [hasSubmittedFinalBatch, setHasSubmittedFinalBatch] = useState(false);
+
+  const [workspaceKey, setWorkspaceKey] = useState(() =>
+    localStorage.getItem('catnudge_workspace_key') || ''
+  );
+  const [isUnlocked, setIsUnlocked] = useState(() =>
+    Boolean(localStorage.getItem('catnudge_workspace_key'))
+  );
+  const [workspaceInput, setWorkspaceInput] = useState(() =>
+    localStorage.getItem('catnudge_workspace_key') || ''
+  );
+
+  const getBookkeeperHeaders = (extra = {}) => ({
+    ...extra,
+    ...(workspaceKey ? { 'X-Workspace-Key': workspaceKey } : {}),
+  });
 
   const [clientName, setClientName] = useState('');
   const [activeBatchToken, setActiveBatchToken] = useState(null);
@@ -89,11 +105,13 @@ export default function App() {
       setActiveBatchToken(savedToken);
       fetchBatchFromApi(savedToken);
     }
-    fetchClientBatches();
-  }, []);
+    if (isUnlocked) {
+      fetchClientBatches();
+    }
+  }, [isUnlocked]);
 
   useEffect(() => {
-    if (!isClientPortal && view === 'dashboard') {
+    if (!isClientPortal && isUnlocked && view === 'dashboard') {
       const interval = setInterval(() => {
         fetchClientBatches();
         if (activeBatchToken) {
@@ -102,14 +120,20 @@ export default function App() {
       }, 10000);
       return () => clearInterval(interval);
     }
-  }, [isClientPortal, view, activeBatchToken]);
+  }, [isClientPortal, isUnlocked, view, activeBatchToken]);
 
-  const fetchClientBatches = async () => {
+  const fetchClientBatches = async (overrideKey = null) => {
     if (isClientPortal) return;
+    const keyToUse = overrideKey !== null ? overrideKey : workspaceKey;
     try {
-      const res = await fetch(`/api/batches?_t=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/batches?_t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: {
+          ...(keyToUse ? { 'X-Workspace-Key': keyToUse } : {}),
+        },
+      });
       const data = await res.json();
-      
+
       if (res.ok && data.batches) {
         setClientBatches(data.batches);
       } else {
@@ -118,6 +142,25 @@ export default function App() {
     } catch (err) {
       console.warn("Failed to fetch client batches:", err.message);
     }
+  };
+
+  const handleWorkspaceUnlock = (e) => {
+    e.preventDefault();
+    const cleaned = workspaceInput.trim();
+    if (!cleaned) return;
+    localStorage.setItem('catnudge_workspace_key', cleaned);
+    setWorkspaceKey(cleaned);
+    setIsUnlocked(true);
+    fetchClientBatches(cleaned);
+  };
+
+  const handleWorkspaceLock = () => {
+    localStorage.removeItem('catnudge_workspace_key');
+    setWorkspaceKey('');
+    setWorkspaceInput('');
+    setIsUnlocked(false);
+    setShowBatchDrawer(false);
+    setClientBatches([]);
   };
 
   const fetchBatchFromApi = async (token, isBackground = false) => {
@@ -167,12 +210,18 @@ export default function App() {
     if (!confirm("Are you sure you want to delete this client batch?")) return;
 
     try {
-      const res = await fetch(`/api/delete-batch?token=${token}`, { method: 'POST' });
+      const res = await fetch(`/api/delete-batch?token=${token}`, {
+        method: 'POST',
+        headers: getBookkeeperHeaders(),
+      });
       if (res.ok) {
         if (activeBatchToken === token) {
           handleNewBatch();
         }
         await fetchClientBatches();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert("Unable to delete batch: " + (data.error || res.statusText));
       }
     } catch (err) {
       console.warn("Failed to delete batch:", err.message);
@@ -227,7 +276,7 @@ export default function App() {
         try {
           const res = await fetch('/api/batch', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getBookkeeperHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
               client_name: finalClientName,
               transactions: parsedTxns
@@ -288,7 +337,7 @@ export default function App() {
         ));
       }
     } catch (err) {
-      console.warn("R2 upload fallback (using local preview):", err.message);
+      console.warn("Upload fallback (using local preview):", err.message);
     } finally {
       setIsUploadingImage(false);
     }
@@ -316,7 +365,7 @@ export default function App() {
           client_note: currentNote
         })
       });
-      if (!isClientPortal) {
+      if (!isClientPortal && isUnlocked) {
         fetchClientBatches();
       }
     } catch (err) {
@@ -399,7 +448,7 @@ export default function App() {
                 <span className="font-black tracking-tight text-lg leading-none">CatNudge</span>
                 {!isClientPortal && (
                   <span className="bg-emerald-500/20 text-emerald-400 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
-                    v1.0 Edge
+                    Beta
                   </span>
                 )}
               </div>
@@ -413,6 +462,11 @@ export default function App() {
             <div className="flex items-center gap-1.5 bg-slate-800 text-emerald-400 text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700/80">
               <Lock className="w-3.5 h-3.5" />
               <span>Secure Portal</span>
+            </div>
+          ) : !isUnlocked ? (
+            <div className="flex items-center gap-1.5 bg-slate-800 text-slate-300 text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700/80">
+              <Lock className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Workspace Gate</span>
             </div>
           ) : (
             <div className="flex items-center gap-2 sm:gap-3">
@@ -468,6 +522,14 @@ export default function App() {
                     <Download className="w-3.5 h-3.5 text-emerald-400" />
                     <span className="hidden md:inline">Export CSV</span>
                   </button>
+
+                  <button
+                    onClick={handleWorkspaceLock}
+                    className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs px-3 py-2 rounded-xl border border-slate-700 transition"
+                    title="Lock workspace"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
                 </>
               )}
             </div>
@@ -475,7 +537,45 @@ export default function App() {
         </div>
       </header>
 
-      {!isClientPortal && view === 'dashboard' && (
+      {!isClientPortal && !isUnlocked && (
+        <main className="max-w-md mx-auto px-4 py-14">
+          <form
+            onSubmit={handleWorkspaceUnlock}
+            className="bg-white rounded-2xl border border-slate-200 shadow-lg p-6 space-y-4"
+          >
+            <div className="w-11 h-11 bg-slate-900 text-emerald-400 rounded-xl flex items-center justify-center">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-black text-slate-900">Bookkeeper Beta Access</h1>
+              <p className="text-xs text-slate-500">
+                Enter your beta workspace code to view and manage your client batches.
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Workspace Code
+              </label>
+              <input
+                type="password"
+                value={workspaceInput}
+                onChange={(e) => setWorkspaceInput(e.target.value)}
+                placeholder="Enter beta code"
+                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs py-3 rounded-xl shadow transition"
+            >
+              Unlock Workspace
+            </button>
+          </form>
+        </main>
+      )}
+
+      {!isClientPortal && isUnlocked && view === 'dashboard' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
           {showBatchDrawer && (
             <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-2xl border border-slate-800 space-y-4">
@@ -703,7 +803,7 @@ export default function App() {
               </div>
               <h3 className="font-bold text-slate-900 text-base">No active CSV batch loaded</h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Upload a bank statement, CSV, above to create a new client batch and generate a shareable magic link.
+                Upload a bank statement CSV above to create a new client batch and generate a shareable magic link.
               </p>
             </div>
           ) : (
@@ -999,7 +1099,7 @@ export default function App() {
         </div>
       )}
 
-      {!isClientPortal && (
+      {!isClientPortal && isUnlocked && (
         <>
           <ExportModal
             isOpen={isExportOpen}
